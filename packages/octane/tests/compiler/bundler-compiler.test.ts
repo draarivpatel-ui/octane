@@ -1778,6 +1778,10 @@ export const each = (list: number[], fn: (list: number[]) => unknown) => fn(list
 export const rename = (item: { name: string }) => { item.name = 'x'; };
 export function useMount(effect: () => unknown) { useEffect(effect, []); }
 export function useSync(fn: Fn) { useEffect(() => { fn(); }); }
+export function useReturn(fn: Fn) { useEffect(() => fn()); }
+export const pushTuple = (pair: [number[], ...unknown[]]) => { pair[0].push(1); };
+export const pushPair = ([items]: [number[], ...unknown[]]) => { items.push(1); };
+export const renameTuple = (pair: [{ name: string }, ...unknown[]]) => { pair[0].name = 'x'; };
 export function useKey(fn: Fn) { useEffect(() => { window.addEventListener('keydown', fn); return () => window.removeEventListener('keydown', fn); }); }
 export function useValue(fn: Fn) { return useMemo(() => fn()); }
 export function useLatest(fn: Fn) { const ref = useRef(fn); useEffect(() => { ref.current = fn; }); return useCallback(() => ref.current()); }
@@ -1816,8 +1820,53 @@ export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
 			],
 			['a state value it hands back', 'each(items, (list) => list.sort());', SNAPSHOT],
 			['a prop it mutates', 'rename(props.item);', 'OCTANE_STRONG_RENDER_PROP_MUTATION'],
+			[
+				'a prop a lazy initializer mutates',
+				'const [value, set] = useState(() => rename(props.item)); set;',
+				'OCTANE_STRONG_RENDER_PROP_MUTATION',
+			],
+			[
+				'a state tuple it mutates',
+				'const tuple = useState<number[]>([]); pushTuple(tuple);',
+				SNAPSHOT,
+			],
+			[
+				'a destructured state tuple it mutates',
+				'const tuple = useState<number[]>([]); pushPair(tuple);',
+				SNAPSHOT,
+			],
+			[
+				'an object in a state tuple it mutates',
+				'const tuple = useState({ name: "a" }); renameTuple(tuple);',
+				SNAPSHOT,
+			],
+			[
+				'a state tuple it mutates in an event',
+				'const tuple = useState<number[]>([]); const click = () => pushTuple(tuple); click;',
+				'OCTANE_STRONG_SNAPSHOT_MUTATION',
+			],
 			['a callback a hook uses as its effect', 'useMount(() => { setN(1); });', EFFECT_UPDATE],
 			['a callback a hook runs in its effect', 'useSync(() => setN(1));', EFFECT_UPDATE],
+			[
+				'a listener a hook calls inside its effect',
+				"useSync(() => { window.addEventListener('x', () => {}); });",
+				LEAK,
+			],
+			[
+				'a cleanup a hook effect drops',
+				"useSync(() => { const f = () => {}; window.addEventListener('x', f); return () => window.removeEventListener('x', f); });",
+				LEAK,
+			],
+			[
+				'a cleanup a hook effect returns',
+				"useReturn(() => { const f = () => {}; window.addEventListener('x', f); return () => window.removeEventListener('x', f); });",
+				null,
+			],
+			[
+				'a listener a hook effect returns and never releases',
+				"useReturn(() => { window.addEventListener('x', () => {}); });",
+				LEAK,
+			],
 			['a setter a hook runs in its effect', 'useSync(setN as any);', EFFECT_UPDATE],
 			['a callback a hook subscribes', 'useKey(() => setN(1));', null],
 			['a callback a hook memoizes', 'useValue(() => setN(1));', RENDER_UPDATE],
@@ -1843,6 +1892,12 @@ export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
 			['a subscribed update in an effect', 'useEffect(() => subscribe(() => setN(1)));', null],
 			['flushSync in an effect', 'useEffect(() => { commit(); });', 'OCTANE_STRONG_FLUSH_SYNC'],
 			['flushSync in cleanup', 'useEffect(() => () => commit());', 'OCTANE_STRONG_FLUSH_SYNC'],
+			[
+				'flushSync returned directly as cleanup',
+				'useEffect(() => commit);',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			['an imported remover returned as cleanup', 'useEffect(() => unlisten);', null],
 			['a listener with no cleanup', 'useEffect(() => { listen(); });', LEAK],
 			['a listener a second helper adds', 'useEffect(() => { start(); });', LEAK],
 			['a listener with no cleanup to return', 'useEffect(() => listen());', LEAK],
@@ -1854,6 +1909,16 @@ export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
 				null,
 			],
 			['a returned cleanup', 'useEffect(() => subscribe(() => {}));', null],
+			[
+				'an async effect returning an imported cleanup',
+				'useEffect(async () => subscribe(() => {}));',
+				LEAK,
+			],
+			[
+				'an async effect returning a stored imported cleanup',
+				'useEffect(async () => { const off = subscribe(() => {}); return off; });',
+				LEAK,
+			],
 			[
 				'a stored and returned cleanup',
 				'useEffect(() => { const off = subscribe(() => {}); return off; });',

@@ -1883,6 +1883,8 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	let exportedEffects = false;
 	/** Calls whose result nothing uses. */
 	const droppedCalls = new WeakSet();
+	/** The call being visited dropped its result, so a function it runs cannot be cleanup. */
+	let passedResultDropped = false;
 
 	/** `reached` is the finding in another module that an imported call leads to. */
 	function report(code, node, message, suggestions = [], severity = 'error', reached = null) {
@@ -2696,6 +2698,9 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 					};
 				}
 				if (value?.kind === 'snapshot') return { kind: 'snapshot', array: value.array };
+				// A tuple has to stay a tuple: the callee destructures the state it mutates.
+				if (value?.kind === 'state-tuple')
+					return { kind: 'state-tuple', array: value.snapshot.array === true };
 				if (value === HELPER_PROP_BINDING) return { kind: 'prop' };
 				return definitelyDefined(value)
 					? { value: TRUTHY_VALUE, primitive: UNKNOWN_PRIMITIVE }
@@ -2728,7 +2733,8 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 
 	/**
 	 * Follows an imported call outside a checked render. An effect or cleanup runs
-	 * it as setup does; elsewhere only a state value or a function it gets matters.
+	 * it as setup does. Render also follows a function, a prop, or a state value,
+	 * including one carried in a state tuple. Anywhere else only a state value does.
 	 */
 	function followImportedCall(node, callee, scope, phase) {
 		if (importedCallee(callee, scope) === null) return;
@@ -2736,22 +2742,27 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		const setup = phase === 'effect' && currentEffect !== null;
 		const passes = args?.some(isCallableValue);
 		if (exportedCodes === NO_CODES && exportedFindings !== null && !passes) return;
-		if (
-			!setup &&
-			phase !== 'cleanup' &&
-			!(phase === 'render' && passes) &&
-			!args?.some((value) => value?.kind === 'snapshot')
-		)
-			return;
+		const followsState = args?.some(
+			(value) =>
+				value?.kind === 'snapshot' ||
+				value?.kind === 'state-tuple' ||
+				(value?.kind === 'prop-ref' && phase === 'render' && currentFunctionChecksRenderReads),
+		);
+		if (!setup && phase !== 'cleanup' && !(phase === 'render' && passes) && !followsState) return;
 		checkImportedCall(callee, scope, args, node.arguments, { phase, caller: callerState() });
 		if (setup) trackImportedSetup(node, callee, scope, args);
 	}
 
-	/** The state a function another module runs for this one has to keep. */
-	function callerState(setup = false) {
+	/**
+	 * The state a function another module runs for this one has to keep.
+	 * `finish` completes the effect that runs it. When `setup` is false the
+	 * function is not that effect, so a dropped call's return is not its cleanup.
+	 */
+	function callerState(setup = false, finish = setup) {
 		return {
 			ref: currentEffect && currentEffect.ref === true,
-			setup,
+			finish,
+			dropped: !setup && passedResultDropped,
 			effectOwnsWrites,
 			insidePureCallback,
 			insideDerivedCallback,
@@ -2779,13 +2790,15 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	 */
 	function finishEffect(record) {
 		const { callback, setups, returned = [] } = record;
-		effectPolicy.finishEffect(
-			record,
-			callback?.kind === 'callback' && callback.node.async === true,
-		);
+		// An async effect returns a promise. Nothing it returns can run as cleanup,
+		// including the value of an imported call in a return expression.
+		const asyncCallback = callback?.kind === 'callback' && callback.node.async === true;
+		effectPolicy.finishEffect(record, asyncCallback);
 		for (const { node, callee, target, args } of setups ?? []) {
 			if (returned.some((value) => value !== node)) continue;
-			const dropped = returned.length > 0 ? record.dropsReturn === true : droppedCalls.has(node);
+			const dropped =
+				asyncCallback ||
+				(returned.length > 0 ? record.dropsReturn === true : droppedCalls.has(node));
 			const { found } = options.importedCall(target.request, target.imported, args, { dropped });
 			reportReached(callee, found, target.request);
 		}
@@ -5541,7 +5554,25 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		if (functions?.length !== 0) (currentEffect.returned ??= []).push(unwrap(call));
 		const returned = callableValue(argument, scope);
 		const cleanups = returned?.kind === 'imported-callback' ? [returned] : functions;
-		if (!cleanups?.length) return;
+		if (!cleanups?.length) {
+			// `useEffect(() => commit)` returns the imported function itself. A call
+			// inside a local cleanup is followed from that phase; this is the same
+			// function, visited where the effect runs it.
+			const expression = unwrap(argument);
+			if (options.importedCall && expression && importedCallee(expression, scope)) {
+				const effect = currentEffect;
+				currentEffect = null;
+				try {
+					checkImportedCall(expression, scope, [], [], {
+						phase: 'cleanup',
+						caller: callerState(),
+					});
+				} finally {
+					currentEffect = effect;
+				}
+			}
+			return;
+		}
 		// Cleanup is a lifecycle callback of the commit, so flushSync is checked
 		// there. Its state updates stay valid, as in an event handler, so it gets
 		// its own phase rather than setup's.
@@ -5660,11 +5691,16 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		} else if (value?.kind === 'imported-callback') {
 			const setup =
 				currentEffect?.callback === value && !currentEffect.snapshot && !currentEffect.ref;
+			// A function the effect calls, not only the function that is the effect,
+			// acquires into an effect of its own. A ref or snapshot has no cleanup
+			// check, so it does not finish one.
+			const inEffect =
+				currentEffect !== null && currentEffect.ref !== true && currentEffect.snapshot !== true;
 			const found = value.module.run(
 				value.callback,
 				phase,
 				exportedArguments(args, null, origin),
-				callerState(setup),
+				callerState(setup, setup || inEffect),
 			);
 			reportReached(origin, found, value.module.request);
 		}
@@ -6942,6 +6978,8 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 							currentEffect !== null && invoked?.kind === 'callback'
 								? effectPolicy.enterCall(invoked.node, node)
 								: undefined;
+						const enclosingDropped = passedResultDropped;
+						passedResultDropped = droppedCalls.has(node);
 						try {
 							if (callback.kind === 'callback') stateOwners.push({ call: node, fn: callback.node });
 							visitSynchronousCall(
@@ -6954,6 +6992,7 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 							);
 						} finally {
 							if (callback.kind === 'callback') stateOwners.pop();
+							passedResultDropped = enclosingDropped;
 							returnCollector = enclosingCollector;
 							if (frame !== undefined) effectPolicy.exitCall(frame);
 						}
@@ -7463,7 +7502,7 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		const passes = (kind) => args?.some((argument) => argument?.kind === kind) === true;
 		const codes = new Set(CALLED_CODES);
 		// A state value or prop is the importer's, so what a call does to it is too.
-		if (passes('snapshot')) codes.add(STRONG_RENDER_SNAPSHOT_MUTATION);
+		if (passes('snapshot') || passes('state-tuple')) codes.add(STRONG_RENDER_SNAPSHOT_MUTATION);
 		if (passes('prop')) codes.add(STRONG_RENDER_PROP_MUTATION);
 		if (context) {
 			const { phase, caller } = context;
@@ -7492,6 +7531,13 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 				return { kind: 'imported-callback', value: argument.value, module: argument };
 			case 'prop':
 				return HELPER_PROP_BINDING;
+			case 'state-tuple':
+				return {
+					kind: 'state-tuple',
+					snapshot: { kind: 'snapshot', array: argument.array === true },
+					setter: { kind: 'setter' },
+					getter: STATE_GETTER_BINDING,
+				};
 			default:
 				return argument;
 		}
@@ -7504,9 +7550,10 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 
 	/**
 	 * Runs a function for another module. `caller` is that module's state there,
-	 * with `ref` null outside effects, and `setup` when it is the whole effect.
+	 * with `ref` null outside effects. `finish` checks the resources it acquires.
+	 * `dropped` means the caller ignores its return, so that return is not cleanup.
 	 */
-	function runFor({ ref, setup, ...caller }, callback, origin, phase, args) {
+	function runFor({ ref, finish, dropped, ...caller }, callback, origin, phase, args) {
 		({
 			effectOwnsWrites,
 			insidePureCallback,
@@ -7520,7 +7567,13 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		const parameters = args && args.map(exportedParameter);
 		if (ref === null || currentEffect !== null)
 			return visitCallable(callback, origin, phase, parameters);
-		runSetup({ callback, ref }, origin, phase, parameters, setup);
+		runSetup(
+			{ callback, ref, dropsReturn: dropped === true },
+			origin,
+			phase,
+			parameters,
+			finish === true,
+		);
 	}
 
 	/** Visits `callback` in an effect of another module, which `finish` completes. */
@@ -7759,7 +7812,7 @@ export function assertStrongMode(ast, source, filename, options) {
  * state value, a prop, or a function, which `run` runs in the caller's module.
  *
  * @typedef {{
- *   kind?: 'snapshot' | 'prop' | 'function',
+ *   kind?: 'snapshot' | 'prop' | 'function' | 'state-tuple',
  *   value?: number,
  *   primitive?: unknown,
  *   array?: boolean,
