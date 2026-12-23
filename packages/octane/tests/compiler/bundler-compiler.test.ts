@@ -1932,6 +1932,26 @@ export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
 				'OCTANE_STRONG_FLUSH_SYNC',
 			],
 			[
+				'flushSync as a cleanup behind two consts',
+				'useEffect(() => { const off = commit; const stop = off; return stop; });',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			[
+				'flushSync as a conditional cleanup behind a const',
+				'useEffect(() => { const off = commit; return props.at > 1 ? off : undefined; });',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			[
+				'flushSync as a cleanup read where its name is shadowed',
+				'useEffect(() => { const off = commit; { const commit = () => {}; return off; } });',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			[
+				'flushSync in a cleanup a passed callback returns',
+				'useReturned(() => settle());',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			[
 				'flushSync in the cleanup it returns',
 				'useEffect(() => settle());',
 				'OCTANE_STRONG_FLUSH_SYNC',
@@ -2126,6 +2146,34 @@ export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
 						`import { ${octane} } from 'octane';\nimport { ${names.join(', ')} } from './helpers';\n${body}`,
 					);
 					expect(same?.code ?? null).toBe(one);
+					expect(imported?.code ?? null).toBe(code);
+				});
+			},
+		);
+
+		it.each([
+			[
+				'returns',
+				'return (node: unknown) => () => { flushSync(() => {}); };',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			['drops', 'return (node: unknown) => { settle(); };', null],
+		])(
+			'checks flushSync when a callback ref from another module %s its cleanup',
+			(_name, body, code) => {
+				const tool = `import { flushSync } from 'octane';
+export const settle = () => () => { flushSync(() => {}); };
+export function useAttach() { ${body} }
+`;
+				const app = `export function App() @{
+  const attach = useAttach();
+  <div ref={attach}>{'x'}</div>
+}
+`;
+				project({ 'src/tool.ts': tool }, (root) => {
+					const same = failure(root, `${tool.replaceAll('export ', '')}${app}`);
+					const imported = failure(root, `import { useAttach } from './tool';\n${app}`);
+					expect(same?.code ?? null).toBe(code);
 					expect(imported?.code ?? null).toBe(code);
 				});
 			},

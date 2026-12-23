@@ -2731,7 +2731,11 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 					if (found.length === 0) continue;
 					const effect = { callback, ref: false, dropsReturn: caller.dropped };
 					const leaks = found.some(({ code }) => code === STRONG_EFFECT_RESOURCE_LEAK);
-					runSetup(effect, origin, phase, parameters, leaks);
+					const record = runSetup(effect, origin, phase, parameters, leaks);
+					// flushSync in a cleanup this callback returns from another module is
+					// reported only when that call is asked to inspect the cleanup. A
+					// returned value may still release a resource, so those leaks stay dropped.
+					if (!leaks) reportImportedCleanups(record, true);
 				}
 			}
 		});
@@ -2828,16 +2832,27 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	 * but the one such a call returns may release them where this module cannot see.
 	 */
 	function finishEffect(record) {
-		const { callback, setups, returned = [] } = record;
+		const { callback } = record;
 		effectPolicy.finishEffect(
 			record,
 			callback?.kind === 'callback' && callback.node.async === true,
 		);
+		reportImportedCleanups(record, false);
+	}
+
+	/**
+	 * Asks each imported call what its returned cleanup reaches. `dropLeaks`
+	 * drops resource leaks a returned value may release out of sight.
+	 */
+	function reportImportedCleanups(record, dropLeaks) {
+		const { setups, returned = [] } = record;
 		for (const { node, callee, target, args } of setups ?? []) {
 			if (returned.some((value) => value !== node)) continue;
 			const dropped = returned.length > 0 ? record.dropsReturn === true : droppedCalls.has(node);
 			const cleans = returned.length > 0 && !dropped;
-			reportReached(callee, target.check(args, { dropped, cleans }), target.request);
+			let found = target.check(args, { dropped, cleans });
+			if (dropLeaks) found = found.filter(({ code }) => code !== STRONG_EFFECT_RESOURCE_LEAK);
+			reportReached(callee, found, target.request);
 		}
 	}
 
@@ -5605,7 +5620,7 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		try {
 			for (const cleanup of cleanups) visitCallable(cleanup, value, 'cleanup');
 			if (options.importedCall)
-				checkImportedCallback(call, scope, [], { phase: 'cleanup', caller: callerState() });
+				checkImportedCallback(argument, scope, [], { phase: 'cleanup', caller: callerState() });
 		} finally {
 			currentEffect = effect;
 		}
@@ -5735,6 +5750,10 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 			checkImportedCallback(expression, scope, args);
 	}
 
+	// Identifiers followed while resolving a cleanup alias. A chain such as
+	// `const stop = off; const off = commit` is one cleanup, and an inner block
+	// can shadow a name the earlier initializer uses.
+	const followedCleanupAliases = new Set();
 	function checkImportedCallback(expression, scope, args, context) {
 		const node = unwrap(expression);
 		if (node?.type === 'SequenceExpression') {
@@ -5749,6 +5768,24 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 				checkImportedCallback(logical ? node.left : node.consequent, scope, args, context);
 			if ((branches & 2) !== 0)
 				checkImportedCallback(logical ? node.right : node.alternate, scope, args, context);
+		} else if (
+			context?.phase === 'cleanup' &&
+			node?.type === 'Identifier' &&
+			!followedCleanupAliases.has(node)
+		) {
+			const init = effectPolicy.localInit(node);
+			if (init !== null) {
+				followedCleanupAliases.add(node);
+				try {
+					// Resolve the initializer where the binding was declared.
+					const declared = resolveScope(scope, node.name) ?? scope;
+					checkImportedCallback(init, declared, args, context);
+				} finally {
+					followedCleanupAliases.delete(node);
+				}
+				return;
+			}
+			checkImportedCall(node, scope, args, null, context);
 		} else checkImportedCall(node, scope, args, null, context);
 	}
 
@@ -7590,8 +7627,9 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		const parameters = args && args.map(exportedParameter);
 		if (ref === null || currentEffect !== null)
 			return visitCallable(callback, origin, phase, parameters);
-		// What a call inside the effect returns is a cleanup only if the effect returns it.
-		runSetup({ callback, ref, dropsReturn: !setup }, origin, phase, parameters, setup);
+		// The effect's own return is cleanup, and so is a callback ref's. A nested
+		// call's return is cleanup only when the effect returns that call.
+		runSetup({ callback, ref, dropsReturn: !(setup || ref) }, origin, phase, parameters, setup);
 	}
 
 	/** Visits `callback` in an effect of another module, which `finish` completes. */
