@@ -136,6 +136,9 @@ describe('Strong imports in an editor', () => {
 		],
 		['a config beside a module of the same name', { extends: './config/base' }],
 		['a package that also has an entry module', { extends: 'shared-config' }],
+		['a package manifest whose entry is a module', { extends: 'plain-config' }],
+		['a package tsconfig field, not its root config', { extends: 'field-config' }],
+		['a package export, not its tsconfig.json export', { extends: 'exported-config' }],
 		[
 			'a base two extended configs share',
 			{ extends: ['./config/app.json', './config/other.json', './config/lib.json'] },
@@ -152,6 +155,37 @@ describe('Strong imports in an editor', () => {
 			'node_modules/shared-config/index.js': 'module.exports = {};\n',
 			'node_modules/shared-config/tsconfig.json': JSON.stringify({
 				compilerOptions: { paths: { '@/*': ['../../src/*'] } },
+			}),
+			'node_modules/plain-config/package.json': JSON.stringify({
+				name: 'plain-config',
+				main: 'index.js',
+			}),
+			'node_modules/plain-config/index.js': 'module.exports = {};\n',
+			'node_modules/plain-config/tsconfig.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../src/*'] } },
+			}),
+			'node_modules/field-config/package.json': JSON.stringify({
+				name: 'field-config',
+				tsconfig: './configs/base.json',
+			}),
+			'node_modules/field-config/configs/base.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../../src/*'] } },
+			}),
+			'node_modules/field-config/tsconfig.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
+			}),
+			'node_modules/exported-config/package.json': JSON.stringify({
+				name: 'exported-config',
+				exports: {
+					'.': './published.json',
+					'./tsconfig.json': './tsconfig.json',
+				},
+			}),
+			'node_modules/exported-config/published.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../src/*'] } },
+			}),
+			'node_modules/exported-config/tsconfig.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
 			}),
 			'config/base.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['../src/*'] } } }),
 		});

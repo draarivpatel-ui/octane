@@ -3,7 +3,7 @@
 // Both are parsed, never run, so opening a file executes none of the project.
 
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { createRequire, findPackageJSON } from 'node:module';
 import path from 'node:path';
 import { unwrapTsExpr } from './descriptor-lowering.js';
 import { parseTypeScriptModule } from './parser.browser.js';
@@ -60,6 +60,47 @@ export function readCompilerSettings(file) {
 	return defaultExport(file)?.compiler ?? {};
 }
 
+/**
+ * Files to try for an `extends`, in the order TypeScript uses. A package
+ * `exports` map answers the specifier itself. Otherwise the package.json
+ * `tsconfig` field wins over a root `tsconfig.json`.
+ */
+function extendRequests(parent, fromFile, require) {
+	// Before the name itself, which may also be a module Node would run.
+	const probes = [`${parent}.json`, `${parent}/tsconfig.json`, parent];
+	if (typeof parent !== 'string' || parent.startsWith('.') || path.isAbsolute(parent))
+		return probes;
+	const parts = parent.split('/');
+	const scoped = parent.startsWith('@');
+	if (scoped && parts.length < 2) return probes;
+	const name = parts.slice(0, scoped ? 2 : 1).join('/');
+	const rest = parts.slice(scoped ? 2 : 1).join('/');
+	let manifestPath;
+	let manifest;
+	try {
+		manifestPath = findPackageJSON(name, fromFile);
+		manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+	} catch {
+		return probes;
+	}
+	if (manifest.exports) {
+		try {
+			const resolved = require.resolve(parent);
+			if (resolved.endsWith('.json')) return [resolved];
+		} catch {
+			// The specifier is not exported.
+		}
+		// A non-json export, or none, still blocks the root tsconfig.json.
+		return [];
+	}
+	if (rest) return probes;
+	const directory = path.dirname(manifestPath);
+	const rootConfig = path.join(directory, 'tsconfig.json');
+	if (typeof manifest.tsconfig !== 'string' || !manifest.tsconfig) return [rootConfig];
+	const declared = path.resolve(directory, manifest.tsconfig);
+	return [declared.endsWith('.json') ? declared : `${declared}.json`, rootConfig];
+}
+
 /** A tsconfig's `paths` and what their targets are relative to, `extends` included. */
 function readPaths(file, children = []) {
 	const found = {};
@@ -67,8 +108,7 @@ function readPaths(file, children = []) {
 	const config = defaultExport(file, 'export default ');
 	const require = createRequire(file);
 	for (const parent of [config?.extends ?? []].flat()) {
-		// Before the name itself, which may also be a module Node would run.
-		for (const request of [`${parent}.json`, `${parent}/tsconfig.json`, parent]) {
+		for (const request of extendRequests(parent, file, require)) {
 			try {
 				Object.assign(found, readPaths(require.resolve(request), [...children, file]));
 				break;
