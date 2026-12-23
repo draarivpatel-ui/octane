@@ -137,6 +137,11 @@ describe('Strong imports in an editor', () => {
 		['a config beside a module of the same name', { extends: './config/base' }],
 		['a package that also has an entry module', { extends: 'shared-config' }],
 		["the config a package's tsconfig field names", { extends: 'field-config' }],
+		['a package main that is not its config', { extends: 'main-config' }],
+		['a package index that is not its config', { extends: 'index-config' }],
+		['a directory config instead of its index', { extends: './config/dir' }],
+		['a directory whose package main is not its config', { extends: './config/pkg' }],
+		['an extensionless package tsconfig field beside a module', { extends: 'extless-config' }],
 		['the config a package exports', { extends: '@org/exported-config' }],
 		[
 			'a base two extended configs share',
@@ -160,6 +165,47 @@ describe('Strong imports in an editor', () => {
 				compilerOptions: { paths: { '@/*': ['../../../src/*'] } },
 			}),
 			'node_modules/field-config/tsconfig.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
+			}),
+			'node_modules/main-config/package.json': JSON.stringify({
+				main: './schema.json',
+				tsconfig: './configs/app.json',
+			}),
+			'node_modules/main-config/schema.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
+			}),
+			'node_modules/main-config/tsconfig.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
+			}),
+			'node_modules/main-config/configs/app.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../../src/*'] } },
+			}),
+			'node_modules/index-config/package.json': JSON.stringify({ name: 'index-config' }),
+			'node_modules/index-config/index.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
+			}),
+			'node_modules/index-config/tsconfig.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../src/*'] } },
+			}),
+			'config/dir/index.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
+			}),
+			'config/dir/tsconfig.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../src/*'] } },
+			}),
+			'config/pkg/package.json': JSON.stringify({ main: './schema.json' }),
+			'config/pkg/schema.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
+			}),
+			'config/pkg/tsconfig.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../src/*'] } },
+			}),
+			'node_modules/extless-config/package.json': JSON.stringify({ tsconfig: './configs/app' }),
+			'node_modules/extless-config/configs/app.js': 'module.exports = {};\n',
+			'node_modules/extless-config/configs/app.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../../../src/*'] } },
+			}),
+			'node_modules/extless-config/tsconfig.json': JSON.stringify({
 				compilerOptions: { paths: { '@/*': ['../../no/*'] } },
 			}),
 			'node_modules/@org/exported-config/package.json': JSON.stringify({

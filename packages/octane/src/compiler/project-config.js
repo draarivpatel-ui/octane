@@ -63,22 +63,41 @@ export function readCompilerSettings(file) {
 /** The config that `extends: name` in `file` names, or `undefined`. */
 function extendedConfig(file, name) {
 	const { resolve } = createRequire(file);
-	const find = (request) => {
+	const locate = (request) => {
 		try {
-			const found = resolve(request);
-			// Node also finds modules, which TypeScript does not look for here.
-			return found.endsWith('.json') ? found : undefined;
-		} catch {
-			// TypeScript reports a config it cannot find.
-			return undefined;
+			return resolve(request);
+		} catch (error) {
+			return error;
 		}
 	};
-	const manifest = find(`${name}/package.json`);
-	const field = manifest && defaultExport(manifest, 'export default ')?.tsconfig;
+	const find = (request) => {
+		const found = locate(request);
+		// Node also finds modules, which TypeScript does not look for here.
+		return typeof found === 'string' && found.endsWith('.json') ? found : undefined;
+	};
+	// A relative or absolute name is its `.json` file, or `tsconfig.json` in that
+	// directory. Node's `main` and a directory `index.json` are not configs.
+	if (name.startsWith('./') || name.startsWith('../') || path.isAbsolute(name)) {
+		return (
+			find(`${name}.json`) ??
+			find(`${name}/tsconfig.json`) ??
+			(name.endsWith('.json') ? find(name) : undefined)
+		);
+	}
+	const manifest = locate(`${name}/package.json`);
+	const manifestPath = typeof manifest === 'string' ? manifest : undefined;
+	const meta = manifestPath && defaultExport(manifestPath, 'export default ');
+	const field = meta?.tsconfig;
+	// A JSON `exports` target is the config; `main` and `index.json` are not.
+	// `exports` can hide `package.json`, and the name still resolves to that target.
+	const exported =
+		meta?.exports != null || manifest?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+			? find(name)
+			: undefined;
+	const fieldPath = field && `${name}/${field}`;
 	return (
-		find(name) ??
-		find(`${name}.json`) ??
-		(field && find(`${name}/${field}`)) ??
+		exported ??
+		(fieldPath && (find(fieldPath) ?? find(`${fieldPath}.json`))) ??
 		find(`${name}/tsconfig.json`)
 	);
 }
