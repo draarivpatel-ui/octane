@@ -753,6 +753,18 @@ describe('Strong stale deferred state updates', () => {
 			'a tuple index',
 			`export function A({ save }) { const tuple = useState(0); return <b onClick={async () => { await save(); tuple[1](tuple[0] + 1); }}>{tuple[0]}</b>; }`,
 		],
+		[
+			'an updater value passed to a helper that awaits',
+			`async function later(update, current) { await 0; update(current + 1); } export function A() { const [n, setN] = useState(0); return <b onClick={() => setN((current) => { later(setN, current); return current; })}>{n}</b>; }`,
+		],
+		[
+			'a value derived from an updater parameter',
+			`async function later(update, next) { await 0; update(next); } export function A() { const [n, setN] = useState(0); return <b onClick={() => setN((current) => { const next = current + 1; later(setN, next); return next; })}>{n}</b>; }`,
+		],
+		[
+			'a property of an updater parameter',
+			`async function later(update, name) { await 0; update(name); } export function A() { const [user, setUser] = useState({ name: '' }); return <b onClick={() => setUser((user) => { later(setUser, user.name); return user; })}>{user.name}</b>; }`,
+		],
 	])('rejects %s', (_label, body) => {
 		expect(rejected(body)).toBe(STALE_STATE_UPDATE);
 	});
@@ -913,6 +925,19 @@ export function useSave(save) {
 		expect(volarDiagnostic(reducer, '/src/App.tsrx', STALE_STATE_UPDATE).message).toContain(
 			'in the reducer',
 		);
+	});
+
+	it('allows an updater value to update different state after awaiting', () => {
+		expect(
+			strongCode(
+				tsx(`async function later(update, current) { await 0; update(current + 1); }
+export function A() {
+  const [n, setN] = useState(0);
+  const [m, setM] = useState(0);
+  return <b onClick={() => setN((current) => { later(setM, current); return current; })}>{n}{m}</b>;
+}`),
+			),
+		).toBeNull();
 	});
 
 	it('preserves emitted client and server code for deferred updaters', () => {

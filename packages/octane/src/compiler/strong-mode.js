@@ -7391,8 +7391,15 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		switch (value?.kind) {
 			case 'snapshot':
 				return { kind: 'snapshot', array: value.array, shape: value.shape };
-			case 'setter':
-				return { kind: 'setter', signal: value.signal, updates: updatedValue(value) };
+			case 'setter': {
+				// Another module keeps the value's shape. The state itself stays here.
+				const updates = updatedValue(value);
+				return {
+					kind: 'setter',
+					signal: value.signal,
+					updates: updates?.kind === 'snapshot' ? transferredValue(updates) : updates,
+				};
+			}
 			case 'state-tuple':
 				return {
 					kind: 'state-tuple',
@@ -7414,7 +7421,8 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	function updatedValue(setter) {
 		if (setter.updates !== undefined || !statePolicy.takesUpdater(setter)) return setter.updates;
 		const snapshot = setter.state && stateTuples.get(rootState(setter.state))?.snapshot;
-		return transferredValue(snapshot) ?? OTHER_BINDING;
+		// The same snapshot the rest of this module sees, including which state it is.
+		return snapshot ?? OTHER_BINDING;
 	}
 
 	/** The expression or declaration this module exports as `name`. */
