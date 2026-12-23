@@ -1818,6 +1818,9 @@ export const hold = (fn: Fn) => ({ fn });
 export const same = (fn: Fn) => fn;
 export const reset = (pair: any) => pair[1](0);
 export const push = (pair: any) => pair[0].push(1);
+export const readState = (pair: any) => pair[2]();
+export const readNamed = ([, , get]: any) => get();
+export const readAlias = (pair: any) => { const get = pair[2]; return get(); };
 export const sort = (list: number[]) => list.sort();
 export const first = (list: number[]) => list[0];
 export const each = (list: number[], fn: (list: number[]) => unknown) => fn(list);
@@ -1851,6 +1854,36 @@ export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
 				null,
 			],
 			['a state tuple it mutates', 'const pair = useState<number[]>([]); push(pair);', SNAPSHOT],
+			[
+				'a state getter it calls',
+				'const pair = useState(0); readState(pair);',
+				'OCTANE_STRONG_RENDER_STATE_GETTER_CALL',
+			],
+			[
+				'a destructured state getter it calls',
+				'const pair = useState(0); readNamed(pair);',
+				'OCTANE_STRONG_RENDER_STATE_GETTER_CALL',
+			],
+			[
+				'an aliased state getter it calls',
+				'const pair = useState(0); readAlias(pair);',
+				'OCTANE_STRONG_RENDER_STATE_GETTER_CALL',
+			],
+			[
+				'a state getter passed on its own',
+				'const [, , get] = useState(0); run(get);',
+				'OCTANE_STRONG_RENDER_STATE_GETTER_CALL',
+			],
+			[
+				'a state getter it calls in an effect',
+				'const pair = useState(0); useEffect(() => { readState(pair); });',
+				null,
+			],
+			[
+				'a state getter it calls in an event',
+				'const pair = useState(0); String(pair[0]); const click = () => readState(pair); click;',
+				null,
+			],
 			['a callback it runs in render', 'run(() => setN(1));', RENDER_UPDATE],
 			['a setter it runs in render', 'run(setN as any);', RENDER_UPDATE],
 			['a callback two helpers run', 'twice(() => setN(1));', RENDER_UPDATE],

@@ -2692,7 +2692,8 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 				if (value?.kind === 'snapshot') return { kind: 'snapshot', array: value.array };
 				if (value?.kind === 'state-tuple') {
 					const setter = passedFunction(value.setter, node);
-					return { kind: 'state-tuple', array: value.snapshot.array, setter };
+					const getter = passedFunction(value.getter, node);
+					return { kind: 'state-tuple', array: value.snapshot.array, setter, getter };
 				}
 				if (value?.kind === 'ref') return { kind: 'ref' };
 				if (value === HELPER_PROP_BINDING) return { kind: 'prop' };
@@ -3858,7 +3859,7 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 			} else if (declarationKind === 'const' && stateTupleUpdater(initial, scope)) {
 				target.bindings.set(declaration.id.name, stateTupleUpdater(initial, scope));
 			} else if (declarationKind === 'const' && stateTupleGetter(initial, scope)) {
-				target.bindings.set(declaration.id.name, STATE_GETTER_BINDING);
+				target.bindings.set(declaration.id.name, stateTupleGetter(initial, scope));
 			} else if (snapshot !== null) {
 				target.bindings.set(declaration.id.name, snapshot);
 			} else if (declarationKind === 'const' && initial?.type === 'Identifier') {
@@ -4414,12 +4415,13 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 
 	function stateTupleGetter(value, scope) {
 		const member = unwrap(value);
-		if (member?.type !== 'MemberExpression' || member.computed !== true) return false;
+		if (member?.type !== 'MemberExpression' || member.computed !== true) return null;
 		const key = staticPrimitiveValue(member.property, scope);
-		return (
-			(key === 2 || key === '2') &&
-			stateTupleBinding(member.object, scope)?.getter === STATE_GETTER_BINDING
-		);
+		if (key !== 2 && key !== '2') return null;
+		const getter = stateTupleBinding(member.object, scope)?.getter;
+		// A tuple that crossed a module import carries its getter as a call back
+		// into the module that owns the state, the same way its setter does.
+		return getter?.kind === 'getter' || getter?.kind === 'imported-callback' ? getter : null;
 	}
 
 	function staticPrimitiveValue(value, scope, moduleConstantKeys = false) {
@@ -4765,7 +4767,8 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		}
 		const setter = stateTupleUpdater(node, scope);
 		if (setter !== null) return setter;
-		if (stateTupleGetter(node, scope)) return STATE_GETTER_BINDING;
+		const getter = stateTupleGetter(node, scope);
+		if (getter !== null) return getter;
 		// A `$` name marks a signal handle, the capability syntax direct DOM
 		// bindings also recognize.
 		if (
@@ -7510,7 +7513,7 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 					kind: 'state-tuple',
 					snapshot: { kind: 'snapshot', array: argument.array },
 					setter: exportedParameter(argument.setter),
-					getter: STATE_GETTER_BINDING,
+					getter: exportedParameter(argument.getter),
 				};
 			case 'prop':
 				return HELPER_PROP_BINDING;
@@ -7788,6 +7791,7 @@ export function assertStrongMode(ast, source, filename, options) {
  *   array?: boolean,
  *   run?: ReachedCall['run'],
  *   setter?: ExportedArgument,
+ *   getter?: ExportedArgument,
  * } | null} ExportedArgument
  *
  * Where a call outside a checked render runs, or whether its effect `dropped`
