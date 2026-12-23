@@ -3293,6 +3293,12 @@ export function createStrongEffectPolicy({
 			if (functionScopeOf(binding.scope) !== functionScopeOf(scope)) return null;
 			return varInitialized(binding, node) ? stableInit(binding) : null;
 		},
+		// The initializer a const or unreassigned binding holds, including one
+		// declared outside the function that reads it.
+		initializer(expression) {
+			const node = unwrap(expression);
+			return node?.type === 'Identifier' ? stableInit(bindingOf(node)) : null;
+		},
 		// A provably known operand value, as `{ value }`, or null.
 		literal(expression) {
 			const value = staticValue(expression);

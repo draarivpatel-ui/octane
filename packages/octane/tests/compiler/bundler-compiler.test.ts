@@ -1,5 +1,5 @@
 import { parseModule } from '@tsrx/core';
-import { compile } from 'octane/compiler';
+import { compile, collectDiagnostics } from 'octane/compiler';
 import { parseModule as parseCompilerModule } from '@tsrx/oxc/tsrx-core-compat';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -1874,6 +1874,11 @@ export const forget = (fn: Fn) => { window.addEventListener('x', fn); return () 
 export const poll = (fn: Fn) => setInterval(fn, 10);
 export const start = () => listen();
 export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
+export function useChoice(flag: boolean) {
+  const leak = () => { window.addEventListener('x', noop); };
+  const release = () => { window.addEventListener('x', noop); return () => window.removeEventListener('x', noop); };
+  return flag ? leak : release;
+}
 `;
 		it.each<[string, string, string | null, (string | null)?]>([
 			['a state tuple it updates', 'const pair = useState(0); reset(pair);', RENDER_UPDATE],
@@ -2049,6 +2054,31 @@ export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
 				LEAK,
 			],
 			['a listener in an event', 'const click = () => listen(); click;', null],
+			[
+				'an aliased imported cleanup',
+				'useEffect(() => { const off = commit; return off; });',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			[
+				'a cleanup a local call returns',
+				'const make = () => commit; useEffect(() => make());',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			[
+				'a cleanup stored from a local call',
+				'const make = () => commit; useEffect(() => { const off = make(); return off; });',
+				'OCTANE_STRONG_FLUSH_SYNC',
+			],
+			[
+				'a choice of callbacks a hook runs',
+				"useSync(props.at > 1 ? () => { window.addEventListener('x', () => {}); } : () => { const f = () => {}; window.addEventListener('x', f); return () => window.removeEventListener('x', f); });",
+				LEAK,
+			],
+			[
+				'a choice of functions a hook returned',
+				'const listen = useChoice(props.at > 1); useEffect(() => { listen(); });',
+				LEAK,
+			],
 		])(
 			'checks %s in an imported function as it does in one file',
 			(_name, setup, code, one = code) => {
@@ -2081,6 +2111,61 @@ export const load = async (fn: Fn) => { await fetch('/x'); fn(); };
 				});
 			},
 		);
+
+		it('checks a module alias of an imported function used as cleanup', () => {
+			project(
+				{
+					'src/helpers.ts':
+						"import { flushSync } from 'octane';\nexport const commit = () => { flushSync(() => {}); };\n",
+				},
+				(root) => {
+					const source = `import { useEffect } from 'octane';
+import { commit } from './helpers';
+const off = commit;
+export function App() @{
+  useEffect(() => off);
+  <div />
+}
+`;
+					expect(failure(root, source)?.code ?? null).toBe('OCTANE_STRONG_FLUSH_SYNC');
+				},
+			);
+		});
+
+		it('keeps tracking resources an effect acquires after a passed callback leaks', () => {
+			project(
+				{
+					'src/run.ts': `import { useEffect } from 'octane';
+export function run(fn: () => unknown) {
+  useEffect(() => { fn(); });
+}
+`,
+				},
+				(root) => {
+					const source = `import { useEffect } from 'octane';
+import { run } from './run';
+export function App() @{
+  useEffect(() => {
+    run(() => { window.addEventListener('resize', () => {}); });
+    window.addEventListener('scroll', () => {});
+  });
+  <div />
+}
+`;
+					const compiler = createOctaneCompiler({ root, strong: true, strongImports: true });
+					const file = join(root, 'src/App.tsrx');
+					const importedCall = compiler.importedCallCheck(file, { add() {} });
+					const { diagnostics } = collectDiagnostics(source, file, { strong: true, importedCall });
+					const leaks = diagnostics
+						.filter((item: { code: string }) => item.code === LEAK)
+						.map((item: { start: { offset: number }; end: { offset: number } }) =>
+							source.slice(item.start.offset, item.end.offset),
+						);
+					expect(leaks.filter((text) => text.includes('resize'))).toHaveLength(1);
+					expect(leaks.filter((text) => text.includes('scroll'))).toHaveLength(1);
+				},
+			);
+		});
 
 		it('reports a passed function in its own body, through every module that passes it on', () => {
 			project(

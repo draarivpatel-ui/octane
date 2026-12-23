@@ -782,6 +782,14 @@ describe('Strong stale deferred state updates', () => {
 		expect(rejected(body, imports)).toBe(STALE_STATE_UPDATE);
 	});
 
+	it('rejects a deferred update computed from the value an updater receives', () => {
+		expect(
+			rejected(
+				`export function A() { const [n, setN] = useState(0); return <b onClick={() => setN(async (current) => { await 0; setN(current + 1); return current; })}>{n}</b>; }`,
+			),
+		).toBe(STALE_STATE_UPDATE);
+	});
+
 	it('keeps synchronous updates, updaters, getters, and fresh values legal', () => {
 		expect(
 			strongCode(

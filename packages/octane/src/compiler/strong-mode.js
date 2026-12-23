@@ -2710,9 +2710,11 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	}
 
 	function passedFunction(value, origin) {
+		const updates = value.kind === 'setter' ? updatedValue(value) : value.updates;
 		return {
 			kind: 'function',
-			updates: value.kind === 'setter' ? updatedValue(value) : value.updates,
+			// The state identity stays in this module. Another module only needs the rules.
+			updates: updates?.kind === 'snapshot' ? passedSnapshot(updates) : updates,
 			value: callableTruthiness(value),
 			run: (_callback, phase, args, caller) => runPassed(value, origin, phase, args, caller),
 		};
@@ -2722,14 +2724,26 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	function runPassed(value, origin, phase, args, caller) {
 		preservingCaller(() => {
 			if (caller.dropped === undefined) runFor(caller, value, origin, phase, args);
-			else if (leaksOf(value, args, caller.dropped).length > 0) {
-				const parameters = args && args.map(exportedParameter);
-				const effect = { callback: value, ref: false, dropsReturn: caller.dropped };
-				runSetup(effect, origin, phase, parameters, true);
-			}
+			else reportPassedLeaks(value, origin, phase, args, caller);
 		});
 		// What it reaches is reported here, in its own body.
 		return NO_FINDINGS;
+	}
+
+	/** Reports resources one alternative of a passed function leaves acquired. */
+	function reportPassedLeaks(value, origin, phase, args, caller) {
+		if (value?.kind === 'callback-choice') {
+			for (const choice of value.values) reportPassedLeaks(choice, origin, phase, args, caller);
+			return;
+		}
+		if (leaksOf(value, args, caller.dropped).length === 0) return;
+		runSetup(
+			{ callback: value, ref: false, dropsReturn: caller.dropped },
+			origin,
+			phase,
+			args && args.map(exportedParameter),
+			true,
+		);
 	}
 
 	/**
@@ -2755,12 +2769,7 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		const setup = phase === 'effect' && currentEffect !== null;
 		const target = importedCallee(callee, scope);
 		if (target === null) {
-			const value = setup ? callableValue(callee, scope) : null;
-			if (value?.kind === 'imported-callback')
-				trackImportedSetup(node, callee, argumentValues(node.arguments, scope), {
-					request: value.module.request,
-					check: (args, context) => value.module.run(value.callback, phase, args, context),
-				});
+			if (setup) trackImportedCallbacks(node, callee, scope, phase, callableValue(callee, scope));
 			return;
 		}
 		const args = argumentValues(node.arguments, scope);
@@ -2800,6 +2809,26 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 			request,
 			check: (args, context) => options.importedCall(request, imported, args, context).found,
 		};
+	}
+
+	/** Remembers each imported function a call may run, including one alternative of a choice. */
+	function trackImportedCallbacks(node, callee, scope, phase, value) {
+		const callbacks = [];
+		const collect = (choice) => {
+			if (choice?.kind === 'imported-callback') callbacks.push(choice);
+			else if (choice?.kind === 'callback-choice')
+				for (const nested of choice.values) collect(nested);
+		};
+		collect(value);
+		if (callbacks.length === 0) return;
+		const args = argumentValues(node.arguments, scope);
+		for (const callback of callbacks) {
+			trackImportedSetup(node, callee, args, {
+				request: callback.module.request,
+				check: (checkArgs, context) =>
+					callback.module.run(callback.callback, phase, checkArgs, context),
+			});
+		}
 	}
 
 	/** Remembers a call that may acquire a resource until its effect is complete. */
@@ -5726,21 +5755,76 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 			checkImportedCallback(expression, scope, args);
 	}
 
-	function checkImportedCallback(expression, scope, args, context) {
+	function checkImportedCallback(expression, scope, args, context, seen = new Set()) {
 		const node = unwrap(expression);
-		if (node?.type === 'SequenceExpression') {
-			checkImportedCallback(node.expressions[node.expressions.length - 1], scope, args, context);
-		} else if (node?.type === 'ConditionalExpression' || node?.type === 'LogicalExpression') {
+		if (node == null || seen.has(node)) return;
+		seen.add(node);
+		if (node.type === 'SequenceExpression') {
+			checkImportedCallback(
+				node.expressions[node.expressions.length - 1],
+				scope,
+				args,
+				context,
+				seen,
+			);
+		} else if (node.type === 'ConditionalExpression' || node.type === 'LogicalExpression') {
 			const logical = node.type === 'LogicalExpression';
 			const branches = logical
 				? logicalExpressionBranches(node, scope)
 				: conditionalExpressionBranches(node, scope);
 			// `&&` passes on its left side only when that is not callable.
 			if ((branches & 1) !== 0 && node.operator !== '&&')
-				checkImportedCallback(logical ? node.left : node.consequent, scope, args, context);
+				checkImportedCallback(logical ? node.left : node.consequent, scope, args, context, seen);
 			if ((branches & 2) !== 0)
-				checkImportedCallback(logical ? node.right : node.alternate, scope, args, context);
+				checkImportedCallback(logical ? node.right : node.alternate, scope, args, context, seen);
+		} else if (context?.phase === 'cleanup' && node.type === 'Identifier') {
+			const init = effectPolicy.initializer(node);
+			if (init != null) checkImportedCallback(init, scope, args, context, seen);
+			else checkImportedCall(node, scope, args, null, context);
+		} else if (
+			context?.phase === 'cleanup' &&
+			node.type === 'CallExpression' &&
+			followLocalCleanupCall(node, scope, context, seen)
+		) {
+			return;
 		} else checkImportedCall(node, scope, args, null, context);
+	}
+
+	/** Follows what a local call returns when that value is used as cleanup. */
+	function followLocalCleanupCall(node, scope, context, seen) {
+		const locals = cleanupFunctions(callableValue(node.callee, scope), []);
+		if (locals.length === 0) return false;
+		for (const fn of locals) {
+			if (seen.has(fn.node)) continue;
+			seen.add(fn.node);
+			for (const returned of functionReturnExpressions(fn.node))
+				checkImportedCallback(returned, fn.scope, [], context, seen);
+		}
+		return true;
+	}
+
+	function functionReturnExpressions(fn) {
+		const expressions = [];
+		const body = fn.body;
+		if (body == null) return expressions;
+		if (body.type !== 'BlockStatement' && body.type !== 'JSXCodeBlock') {
+			expressions.push(body);
+			return expressions;
+		}
+		const walk = (value) => {
+			if (value == null || typeof value !== 'object') return;
+			if (Array.isArray(value)) {
+				for (const child of value) walk(child);
+				return;
+			}
+			if (FUNCTION_TYPES.has(value.type)) return;
+			if (value.type === 'ReturnStatement') expressions.push(value.argument);
+			for (const key in value) {
+				if (!SKIP_KEYS.has(key) && !key.startsWith('_octane')) walk(value[key]);
+			}
+		};
+		walk(body.body);
+		return expressions;
 	}
 
 	function effectEventNodes(value, nodes = []) {
@@ -7593,12 +7677,13 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 			writes: new Set(),
 			snapshot: false,
 		};
+		const enclosingEffect = currentEffect;
 		const enclosingPolicy = effectPolicy.enterEffect(record);
 		currentEffect = record;
 		try {
 			visitCallable(effect.callback, origin, phase, parameters);
 		} finally {
-			currentEffect = null;
+			currentEffect = enclosingEffect;
 			effectPolicy.exitEffect(enclosingPolicy);
 		}
 		if (finish) finishEffect(record);
@@ -7610,6 +7695,18 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	 * effect has `dropped` it, a value the call returns may release them.
 	 */
 	function leaksOf(callback, args, dropped) {
+		if (callback?.kind === 'callback-choice') {
+			const found = [];
+			for (const choice of callback.values) {
+				for (const finding of leaksOf(choice, args, dropped)) {
+					if (
+						!found.some((item) => item.code === finding.code && item.location === finding.location)
+					)
+						found.push(finding);
+				}
+			}
+			return found.length === 0 ? NO_FINDINGS : found;
+		}
 		if (callback?.kind !== 'callback') return NO_FINDINGS;
 		let released = false;
 		const found = exportedFindingsOf(LEAK_CODES, () => {
@@ -7624,8 +7721,7 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	/** What a setter passes its updater function, or undefined when it takes none. */
 	function updatedValue(setter) {
 		if (setter.updates !== undefined || !statePolicy.takesUpdater(setter)) return setter.updates;
-		const snapshot = setter.state && stateTuples.get(rootState(setter.state))?.snapshot;
-		return snapshot ? passedSnapshot(snapshot) : OTHER_BINDING;
+		return (setter.state && stateTuples.get(rootState(setter.state))?.snapshot) ?? OTHER_BINDING;
 	}
 
 	/** The expression or declaration this module exports as `name`. */
