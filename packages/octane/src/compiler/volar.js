@@ -1150,7 +1150,7 @@ export function compileToVolarMappings(source, filename, options) {
 
 // ── Type-only INSPECTION ────────────────────────────────────────────────────
 //
-/** @type {typeof import('./bundler.js') | undefined} */
+/** @type {typeof import('./bundler.js') | null | undefined} */
 let bundler;
 
 /**
@@ -1166,10 +1166,14 @@ let bundler;
  */
 export function compile_to_volar_mappings(source, filename, options) {
 	// Loaded when called: this module also runs in browsers, without Node.
-	bundler ??= process.getBuiltinModule('node:module').createRequire(import.meta.url)(
-		'./bundler.js',
-	);
-	const project = bundler.editorCompileOptions(source, filename);
+	// Those hosts still get mappings; the project checks need the filesystem.
+	if (bundler === undefined) {
+		bundler =
+			typeof process === 'object' && typeof process.getBuiltinModule === 'function'
+				? process.getBuiltinModule('node:module').createRequire(import.meta.url)('./bundler.js')
+				: null;
+	}
+	const project = bundler ? bundler.editorCompileOptions(source, filename) : {};
 	return compileToVolarMappings(source, filename, { ...project, ...options });
 }
 

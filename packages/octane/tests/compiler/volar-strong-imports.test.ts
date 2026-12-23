@@ -145,6 +145,60 @@ describe('Strong imports in an editor', () => {
 		expect(codes(APP.replace('./format', '@/format'))).toEqual([IMPURE]);
 	});
 
+	it('reads paths from a directory or package that also ships code', () => {
+		const alias = JSON.stringify({ compilerOptions: { paths: { '@/*': ['../../src/*'] } } });
+		const entry = 'module.exports = {};\n';
+		for (const [label, files, tsconfig] of [
+			[
+				'directory',
+				{
+					'config/paths/package.json': JSON.stringify({ main: 'index.js' }),
+					'config/paths/index.js': entry,
+					'config/paths/tsconfig.json': alias,
+				},
+				{ extends: './config/paths' },
+			],
+			[
+				'package',
+				{
+					'node_modules/paths-config/package.json': JSON.stringify({
+						name: 'paths-config',
+						main: 'index.js',
+					}),
+					'node_modules/paths-config/index.js': entry,
+					'node_modules/paths-config/tsconfig.json': alias,
+				},
+				{ extends: 'paths-config' },
+			],
+		] as const) {
+			const { codes } = project({
+				'octane.config.ts': CONFIG,
+				'tsconfig.json': JSON.stringify(tsconfig),
+				...files,
+			});
+			expect([label, codes(APP.replace('./format', '@/format'))]).toEqual([label, [IMPURE]]);
+		}
+	});
+
+	it('keeps paths a later extends entry inherits through a shared base', () => {
+		const { codes } = project({
+			'octane.config.ts': CONFIG,
+			'tsconfig.json': JSON.stringify({ extends: ['./config/a.json', './config/b.json'] }),
+			'config/base.json': JSON.stringify({
+				compilerOptions: { paths: { '@/*': ['../src/*'] } },
+			}),
+			'config/a.json': JSON.stringify({
+				extends: './base.json',
+				compilerOptions: { paths: { '@/*': ['../missing/*'] } },
+			}),
+			'config/b.json': JSON.stringify({
+				extends: './base.json',
+				compilerOptions: { strict: true },
+			}),
+		});
+		expect(codes(APP.replace('./format', '@/format'))).toEqual([IMPURE]);
+	});
+
 	it('works through the StyleX compiler', () => {
 		const { root } = project({ 'octane.config.ts': CONFIG });
 		const { errors } = stylex.compile_to_volar_mappings(APP, join(root, 'src/App.tsrx'));

@@ -2,8 +2,7 @@
 // settings an editor needs from `octane.config.ts`, and `paths` from a tsconfig.
 // Both are parsed, never run, so opening a file executes none of the project.
 
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { unwrapTsExpr } from './descriptor-lowering.js';
 import { parseTypeScriptModule } from './parser.browser.js';
@@ -60,27 +59,72 @@ export function readCompilerSettings(file) {
 	return defaultExport(file)?.compiler ?? {};
 }
 
-/** A tsconfig's `paths` and what their targets are relative to, `extends` included. */
+function isDirectory(file) {
+	try {
+		return statSync(file).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The config an `extends` value names. A relative directory and a package
+ * directory mean their `tsconfig.json`. Node's resolver would return the
+ * JavaScript entry those directories also ship, and that file is not a config.
+ *
+ * @param {string} spec
+ * @param {string} fromFile
+ * @returns {string | null}
+ */
+function resolveExtends(spec, fromFile) {
+	const fromDir = path.dirname(fromFile);
+	if (spec.startsWith('.') || path.isAbsolute(spec)) {
+		const base = path.resolve(fromDir, spec);
+		if (existsSync(base)) {
+			if (!spec.endsWith('.json') && isDirectory(base)) return path.join(base, 'tsconfig.json');
+			if (base.endsWith('.json')) return base;
+		}
+		const json = base.endsWith('.json') ? base : `${base}.json`;
+		return existsSync(json) ? json : null;
+	}
+	for (let dir = fromDir; ; dir = path.dirname(dir)) {
+		const candidate = path.join(dir, 'node_modules', spec);
+		if (existsSync(candidate)) {
+			if (isDirectory(candidate)) {
+				const config = path.join(candidate, 'tsconfig.json');
+				return existsSync(config) ? config : null;
+			}
+			return candidate.endsWith('.json') ? candidate : null;
+		}
+		const json = `${candidate}.json`;
+		if (existsSync(json)) return json;
+		if (path.dirname(dir) === dir) return null;
+	}
+}
+
+/**
+ * A tsconfig's `paths` and what their targets are relative to, `extends` included.
+ * `seen` is only the chain being read: a cycle stops, and a config reached
+ * through two parents still contributes to each of them.
+ */
 function readPaths(file, seen = new Set()) {
 	const found = {};
 	if (seen.has(file)) return found;
 	seen.add(file);
-	const config = defaultExport(file, 'export default ');
-	const require = createRequire(file);
-	for (const parent of [config?.extends ?? []].flat()) {
-		for (const request of [parent, `${parent}/tsconfig.json`]) {
-			try {
-				Object.assign(found, readPaths(require.resolve(request), seen));
-				break;
-			} catch {
-				// TypeScript reports a config it cannot find.
-			}
+	try {
+		const config = defaultExport(file, 'export default ');
+		for (const parent of [config?.extends ?? []].flat()) {
+			if (typeof parent !== 'string') continue;
+			const resolved = resolveExtends(parent, file);
+			if (resolved) Object.assign(found, readPaths(resolved, seen));
 		}
+		const { paths, baseUrl } = config?.compilerOptions ?? {};
+		if (paths) Object.assign(found, { paths, directory: path.dirname(file) });
+		if (baseUrl) found.baseUrl = path.resolve(path.dirname(file), baseUrl);
+		return found;
+	} finally {
+		seen.delete(file);
 	}
-	const { paths, baseUrl } = config?.compilerOptions ?? {};
-	if (paths) Object.assign(found, { paths, directory: path.dirname(file) });
-	if (baseUrl) found.baseUrl = path.resolve(path.dirname(file), baseUrl);
-	return found;
 }
 
 /**

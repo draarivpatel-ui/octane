@@ -2707,9 +2707,13 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 		);
 	}
 
-	/** Only this module knows the state itself, so just its rules go along. */
-	function passedSnapshot({ array, shape }) {
-		return { kind: 'snapshot', array, shape };
+	/**
+	 * Only this module knows the state itself, so just its rules go along.
+	 * `passed` keeps the caller's identity for a tuple this module returns,
+	 * without making that state one this module created.
+	 */
+	function passedSnapshot({ array, shape, passed, state }) {
+		return { kind: 'snapshot', array, shape, passed: passed ?? state };
 	}
 
 	function passedFunction(value, origin) {
@@ -4210,8 +4214,11 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	// Each call of a custom hook owns separate state. Keep the provenance, but
 	// never let two calls of one hook read as the same state in effect graphs.
 	// A value the hook received from its caller keeps the caller's identity.
-	// An imported hook receives no state, so all it returns is its own.
+	// An imported hook can receive that value too. `passed` names it: the span
+	// check only distinguishes caller state inside one file.
 	function derivedState(owner, state) {
+		if (state == null) return state;
+		if (state.passed) return state.passed;
 		const anchor = state.type === undefined ? state.call : state;
 		if (!owner.module && !(anchor?.start >= owner.fn.start && anchor.end <= owner.fn.end))
 			return state;
@@ -4247,13 +4254,21 @@ export function analyzeStrongMode(ast, source, filename, options = {}) {
 	function deriveMember(owner, value) {
 		switch (value?.kind) {
 			case 'state-tuple': {
-				const state = derivedState(owner, value.snapshot.state);
-				if (state === value.snapshot.state) return value;
+				const received = value.snapshot.passed;
+				const state = derivedState(owner, received ? { passed: received } : value.snapshot.state);
+				if (state == null || state === value.snapshot.state) return value;
 				let tuple = derivedTuples.get(state);
 				if (tuple === undefined) {
 					tuple = {
 						kind: 'state-tuple',
-						snapshot: { kind: 'snapshot', state, array: value.snapshot.array },
+						snapshot: received
+							? {
+									kind: 'snapshot',
+									state,
+									array: value.snapshot.array,
+									shape: value.snapshot.shape,
+								}
+							: { kind: 'snapshot', state, array: value.snapshot.array },
 						setter: { kind: 'setter', state },
 						getter: STATE_GETTER_BINDING,
 					};

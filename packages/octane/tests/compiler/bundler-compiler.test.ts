@@ -16,6 +16,7 @@ import {
 	findVoidComponentImports,
 	resolveOctaneRuntimeRequest,
 } from '../../src/compiler/bundler.js';
+import { compileToVolarMappings } from '../../src/compiler/volar.js';
 import { inspectProfileOutput, uniqueMetadata } from '../_profile-output';
 import { decodeMappings } from '../_source-map.js';
 import { loadCompiledFixtureSource } from '../_server-fixture.js';
@@ -1833,6 +1834,53 @@ export function useChoice(first: boolean) {
 				);
 				expect(same?.code ?? null).toBe(code);
 				expect(imported?.code ?? null).toBe(code);
+			});
+		});
+
+		it('keeps a state tuple an imported hook returns as the caller’s state', () => {
+			const pass = 'export function usePass(pair: unknown) { return pair; }\n';
+			const own =
+				"import { useState } from 'octane';\nexport function usePair() { return useState(0); }\n";
+			const chain = `const pair = useState(0);
+const passed = usePass(pair);
+useEffect(() => { let active = true; pending.then((value) => { if (active) passed[1](value); }); return () => { active = false; }; });
+useEffect(() => { consume(pair[0]); });`;
+			const separate = `const [first, setFirst] = usePair();
+const [second] = usePair();
+useEffect(() => { let active = true; pending.then((value) => { if (active) setFirst(value); }); return () => { active = false; }; });
+useEffect(() => { consume(second); });`;
+			const view = (setup: string) => `export function App() @{\n${setup}\n<div />\n}\n`;
+			const codes = (root: string, source: string) => {
+				const file = join(root, 'src/App.tsrx');
+				const compiler = createOctaneCompiler({ root, strong: true, strongImports: true });
+				return compileToVolarMappings(source, file, {
+					strong: true,
+					importedCall: compiler.importedCallCheck(file) ?? undefined,
+					builtinHookImports: compiler.builtinHookImports(source, file),
+				})
+					.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')
+					.map((diagnostic) => diagnostic.code);
+			};
+			project({ 'src/hooks.ts': `${pass}${own}` }, (root) => {
+				const sameChain = codes(
+					root,
+					`import { useEffect, useState } from 'octane';\n${pass}${view(chain)}`,
+				);
+				const importedChain = codes(
+					root,
+					`import { useEffect, useState } from 'octane';\nimport { usePass } from './hooks';\n${view(chain)}`,
+				);
+				expect(sameChain).toContain('OCTANE_STRONG_EFFECT_CHAIN');
+				expect(importedChain).toContain('OCTANE_STRONG_EFFECT_CHAIN');
+				expect(
+					codes(root, `import { useEffect, useState } from 'octane';\n${own}${view(separate)}`),
+				).not.toContain('OCTANE_STRONG_EFFECT_CHAIN');
+				expect(
+					codes(
+						root,
+						`import { useEffect, useState } from 'octane';\nimport { usePair } from './hooks';\n${view(separate)}`,
+					),
+				).not.toContain('OCTANE_STRONG_EFFECT_CHAIN');
 			});
 		});
 

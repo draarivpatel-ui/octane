@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { CliError } from '../kernel/errors.js';
 import { resolveConfigLoader } from '../kernel/octane-config.js';
-import { importFromProject } from '../kernel/project.js';
+import { importFromProject, tsconfigPaths } from '../kernel/project.js';
 
 /**
  * The checked-in list of modules allowed to compile without Strong mode.
@@ -135,9 +135,14 @@ export async function loadStrongPolicy(project, { required }) {
 	}
 
 	// The build asks its bundler. Its aliases have to be in the tsconfig too for
-	// TypeScript to resolve them.
+	// TypeScript to resolve them. An octane that predates `tsconfigPaths` still
+	// resolves them the way this CLI used to.
 	const resolveImport =
-		project.tsconfig === null ? undefined : bundler.tsconfigPaths?.(project.tsconfig.path);
+		project.tsconfig === null
+			? undefined
+			: typeof bundler.tsconfigPaths === 'function'
+				? bundler.tsconfigPaths(project.tsconfig.path)
+				: tsconfigPaths(project.tsconfig);
 	return {
 		policy: {
 			configured,
