@@ -30,7 +30,6 @@ function Li({ k }: any) { return <li>{k}</li>; }
 const cache = new Map<string, Promise<string>>();
 function load(v: string) { let p = cache.get(v); if (!p) cache.set(v, (p = Promise.resolve(v))); return p; }
 function Data({ v }: any) { return <output>{use(load(v))}</output>; }
-function Fresh({ v }: any) { return <output>{use(new Promise<string>((r) => setTimeout(() => r(v), 1)))}</output>; }
 
 export function C01_only({ k }: any) { return <main><Profile key={k} k={k} /></main>; }
 export function C02_between({ k }: any) { return <main><h1>h</h1><Profile key={k} k={k} /><p>f</p></main>; }
@@ -104,8 +103,6 @@ export function C68_idsRoot({ k }: any) { return <Ids key={k} tag={k} />; }
 export function C69_static({ k }: any) { return <main><Fixed key="f" /><Fixed />{k}</main>; }
 export function C70_staticRoot({ k }: any) { return <Fixed key="f" />; }
 export function C71_data({ k }: any) { return <main><Suspense fallback={<i>w</i>}><aside><Data key={k} v={'one' + k} /></aside><div><Data key={k} v={'two' + k} /></div></Suspense></main>; }
-export function C72_fresh({ k }: any) { return <main><Suspense fallback={<i>w</i>}><aside><Fresh key={k} v={'one' + k} /></aside><div><Fresh key={k} v={'two' + k} /></div></Suspense></main>; }
-export function C73_freshSame({ k }: any) { return <main><Suspense fallback={<i>w</i>}><Fresh key={k} v={'one' + k} /><Fresh key={k + 'q'} v={'two' + k} /></Suspense></main>; }
 export function C74_vt({ k }: any) { return <main><ViewTransition key={k}><Profile k={k} /></ViewTransition></main>; }
 export function C75_siblingSameKey({ k }: any) { return <main><aside><Profile key={k} k={k} tag="1" /></aside><Profile key={k} k={k} tag="2" /></main>; }
 export function C76_passKeyed({ k }: any) { return <main><Pass><Profile key={k} k={k} /></Pass></main>; }

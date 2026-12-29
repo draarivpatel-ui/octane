@@ -76,7 +76,7 @@ async function probe(name: string, serverComp: any, clientComp: any, entry: stri
 	}
 }
 
-const files = ['probe-fixtures.tsx', 'probe-fixtures-t.tsrx', 'probe-fixtures-s.tsrx'];
+const files = ['probe-fixtures-s.tsrx', 'probe-fixtures-t.tsrx', 'probe-fixtures.tsx'];
 const clients = import.meta.glob(['./probe-fixtures.tsx', './probe-fixtures-t.tsrx', './probe-fixtures-s.tsrx']);
 
 describe('probe', () => {
