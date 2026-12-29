@@ -100,3 +100,19 @@ export function T18_retKeyedHostBoxIf({ k }: any) {
 		<Profile key={k} k={k} />
 	</Box></div>;
 }
+export function T21_strongSpreadAfter({ k }: any) {
+	const rest = { k };
+	return <main><Profile key={k} {...rest} /><p>z</p></main>;
+}
+export function T22_strongSpreadBefore({ k }: any) {
+	const rest = { k };
+	return <main><Profile {...rest} key={k} /><p>z</p></main>;
+}
+export function T23_strongSpreadRoot({ k }: any) {
+	const rest = { k };
+	return <Profile key={k} {...rest} />;
+}
+export function T24_strongSpreadTpl({ k }: any) @{
+	const rest = { k };
+	<main><Profile key={k} {...rest} /></main>
+}

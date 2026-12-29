@@ -114,3 +114,12 @@ export function C78_keyedPassRoot({ k }: any) { return <Pass key={k}>{k}</Pass>;
 export function C79_attrKeyed({ k }: any) { return <main><Slot head={<Profile key={k} k={k} />} /></main>; }
 function Slot({ head }: any) { return <header>{head}</header>; }
 export function C80_setup({ k }: any) { const el = <Profile key={k} k={k} />; return <main>{el}</main>; }
+export const C81_arrow = ({ k }: any) => <main><Profile key={k} k={k} /></main>;
+export const C82_arrowRoot = ({ k }: any) => <Profile key={k} k={k} />;
+function row(k: string) { return <div><Profile key={k} k={k} /></div>; }
+function RowC({ k }: any) { return <div><Profile key={k} k={k} /></div>; }
+export function C83_directHelper({ k }: any) { return <main>{row(k)}</main>; }
+export function C84_directComponent({ k }: any) { return <main>{RowC({ k })}<RowC k={k} /></main>; }
+export function C85_keyedDirectRoot({ k }: any) { return <KeyedRoot key={k} k={k} />; }
+function KeyedRoot({ k }: any) { return <Profile key={k} k={k} />; }
+export function C86_twoRoots({ k }: any) { return <main><KeyedRoot k={k} /><i>z</i><KeyedRoot key={k} k={k} /></main>; }
