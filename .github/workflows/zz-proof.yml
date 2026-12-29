@@ -1,0 +1,75 @@
+name: zz-proof
+on:
+  push:
+    branches: ['proof/**']
+permissions:
+  contents: read
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [main, change]
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --prod=false --frozen-lockfile
+      - name: pick side
+        run: |
+          rm -rf packages/octane/tests/zz-probe
+          if [ ${{ matrix.side }} = main ]; then
+            git apply zz-proof/unfix.patch
+            rm packages/octane/tests/hydration/keyed-returned-component.test.ts
+          fi
+      - name: run
+        env: { NODE_OPTIONS: --max-old-space-size=6144 }
+        run: |
+          set +e
+          pnpm exec vitest run --project octane --project octane-prod --shard=${{ matrix.shard }}/4 --reporter=dot --reporter=json --outputFile.json=/tmp/r.json > /tmp/log.txt 2>&1
+          echo "vitest exit $?"
+          node -e 'const r=require("/tmp/r.json");console.log("SUMMARY files",r.testResults.length,"total",r.numTotalTests,"passed",r.numPassedTests,"failed",r.numFailedTests,"pending",r.numPendingTests,"todo",r.numTodoTests);for(const f of r.testResults){const n=f.name.replace(process.cwd(),"");const bad=f.assertionResults.filter(a=>a.status==="failed");for(const a of bad)console.log("FAILED",n,"::",a.fullName,"::",(a.failureMessages[0]||"").split("\n")[0].slice(0,160));if(f.status==="failed"&&!bad.length)console.log("FAILEDFILE",n,"::",(f.message||"").split("\n")[0].slice(0,160))}' || tail -40 /tmp/log.txt
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [main, change]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --prod=false --frozen-lockfile
+      - name: probe
+        run: |
+          set +e
+          if [ ${{ matrix.side }} = main ]; then git apply zz-proof/unfix.patch; fi
+          PROBE_OUT=/tmp/probe.txt pnpm exec vitest run --project octane --project octane-prod packages/octane/tests/zz-probe/probe.test.ts > /tmp/log.txt 2>&1
+          echo "vitest exit $?"; tail -30 /tmp/log.txt; echo PROBE-BEGIN; sort /tmp/probe.txt | cut -c1-600; echo PROBE-END
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@d9184bf108216479bc5a137cc391f4d7b14c870b
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --prod=false --frozen-lockfile
+      - name: bench
+        run: |
+          D=packages/octane/tests/zz-bench; mkdir -p $D
+          node zz-proof/compile.mjs zz-proof/bench-fixture.tsx $D/change.tsx.js
+          git apply zz-proof/unfix.patch
+          node zz-proof/compile.mjs zz-proof/bench-fixture.tsx $D/main.tsx.js
+          git apply -R zz-proof/unfix.patch
+          for s in main change; do
+            cp $D/$s.tsx.js $D/fx.js; cp zz-proof/bench.mjs $D/bench.mjs
+            npx -y esbuild@0.25.10 $D/bench.mjs --bundle --platform=node --format=esm --conditions=node --define:process.env.NODE_ENV='"production"' --outfile=/tmp/$s.mjs --log-level=warning
+          done
+          for r in 1 2 3 4 5; do for p in K U; do for s in main change; do node /tmp/$s.mjs $p $s; done; done; done
