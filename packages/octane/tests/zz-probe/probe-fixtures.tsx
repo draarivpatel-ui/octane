@@ -123,3 +123,6 @@ export function C84_directComponent({ k }: any) { return <main>{RowC({ k })}<Row
 export function C85_keyedDirectRoot({ k }: any) { return <KeyedRoot key={k} k={k} />; }
 function KeyedRoot({ k }: any) { return <Profile key={k} k={k} />; }
 export function C86_twoRoots({ k }: any) { return <main><KeyedRoot k={k} /><i>z</i><KeyedRoot key={k} k={k} /></main>; }
+export function Deep({ n }: any) { if (n <= 0) return <i>e</i>; return <div><Deep key="k" n={n - 1} /></div>; }
+export function DeepOnly({ n }: any) { if (n <= 0) return <i>e</i>; return <Deep0 key="k" n={n} />; }
+function Deep0({ n }: any) { return <DeepOnly n={n - 1} />; }

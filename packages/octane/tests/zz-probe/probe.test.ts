@@ -92,4 +92,15 @@ describe('probe', () => {
 					await probe(`${file.includes('-s.') ? 'strong:' : ''}${name}`, server[name], client[name], entry);
 		}, 600_000);
 	}
+	it('depth', () => {
+		const server: any = loadServerFixture(join(process.cwd(), 'packages/octane/tests/zz-probe', 'probe-fixtures.tsx'), { compileOptions: { dev: !prod, hmr: false } });
+		for (const name of ['Deep', 'DeepOnly']) {
+			let lo = 0, hi = 60000, why = '';
+			while (hi - lo > 25) {
+				const mid = (lo + hi) >> 1;
+				try { ServerRT.renderToString(server[name], { n: mid }); lo = mid; } catch (e: any) { why = String(e.message).slice(0, 60); hi = mid; }
+			}
+			out(`DEPTH ${name} max=${lo} ${why}`);
+		}
+	}, 120_000);
 });
