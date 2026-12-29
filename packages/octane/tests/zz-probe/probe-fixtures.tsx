@@ -63,7 +63,7 @@ export function C27_suspKeyed({ k }: any) { return <main><Suspense key={k} fallb
 export function C28_suspRoot({ k }: any) { return <Suspense key={k} fallback={<i>w</i>}><Profile k={k} /></Suspense>; }
 export function C29_ebKeyed({ k }: any) { return <main><ErrorBoundary key={k} fallback={<i>err</i>}><Profile k={k} /></ErrorBoundary></main>; }
 export function C30_ebThrow({ k }: any) { return <main><Suspense fallback={<i>w</i>}><ErrorBoundary fallback={<i>err</i>}><Boom key={k} /></ErrorBoundary></Suspense><u>z</u></main>; }
-export function C31_ctxProvider({ k }: any) { return <main><Theme.Provider key={k} value={k}><Read /></Theme.Provider></main>; }
+export function C31_ctxProvider({ k }: any) { return <main><Theme key={k} value={k}><Read /></Theme></main>; }
 export function C32_ctxBare({ k }: any) { return <Theme key={k} value={k}><Read /></Theme>; }
 export function C33_fragmentKey({ k }: any) { return <main><Fragment key={k}><p>{k}</p><p>2</p></Fragment><u>z</u></main>; }
 export function C34_fragmentKeyRoot({ k }: any) { return <Fragment key={k}><p>{k}</p><p>2</p></Fragment>; }

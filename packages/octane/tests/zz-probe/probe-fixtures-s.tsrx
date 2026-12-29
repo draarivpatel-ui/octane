@@ -2,10 +2,10 @@
 import { useState, Suspense } from 'octane';
 
 function Profile({ k }: any) @{
-	const [n] = useState(k);
+	const [n, setN] = useState(() => k);
 	<label>
 		{n}
-		<input />
+		<input onInput={() => setN(n)} />
 	</label>
 }
 function Box({ children }: any) @{

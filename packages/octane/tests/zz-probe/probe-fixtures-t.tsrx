@@ -99,3 +99,21 @@ export function T18_retKeyedHostBoxIf({ k }: any) {
 		<Profile key={k} k={k} />
 	</Box></div>;
 }
+export function T19_noKeyBoxIf({ k }: any) {
+	return <main><Box>
+		@if (k) {
+			<p>p</p>
+		}
+		<Profile k={k} />
+	</Box></main>;
+}
+export function T20_noKeyTry({ k }: any) {
+	return <main><Box>
+		@try {
+			<Profile k={k} />
+		} @catch (e) {
+			<i>e</i>
+		}
+		<Profile k={k} />
+	</Box></main>;
+}
