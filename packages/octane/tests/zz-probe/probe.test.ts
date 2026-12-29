@@ -34,6 +34,7 @@ async function probe(name: string, serverComp: any, clientComp: any, entry: stri
 	let html = '';
 	try {
 		html = await serverHtml(entry, serverComp, { k: 'a' });
+		if (entry !== 'stream') out(`HTML ${name} ${entry} ${html.replace(/<script[\s\S]*?<\/script>/g, '<S/>')}`);
 		const template = document.createElement('div');
 		template.innerHTML = html;
 		if (entry === 'stream' && template.querySelector('script')) { out(`${name} ${entry} SKIP-segmented`); return; }
@@ -76,8 +77,8 @@ async function probe(name: string, serverComp: any, clientComp: any, entry: stri
 	}
 }
 
-const files = ['probe-fixtures-s.tsrx', 'probe-fixtures-t.tsrx', 'probe-fixtures.tsx'];
-const clients = import.meta.glob(['./probe-fixtures.tsx', './probe-fixtures-t.tsrx', './probe-fixtures-s.tsrx']);
+const files = ['probe-fixtures-b.tsx'];
+const clients = import.meta.glob(['./probe-fixtures.tsx', './probe-fixtures-t.tsrx', './probe-fixtures-s.tsrx', './probe-fixtures-b.tsx']);
 
 describe('probe', () => {
 	for (const file of files) {
@@ -92,15 +93,4 @@ describe('probe', () => {
 					await probe(`${file.includes('-s.') ? 'strong:' : ''}${name}`, server[name], client[name], entry);
 		}, 600_000);
 	}
-	it('depth', () => {
-		const server: any = loadServerFixture(join(process.cwd(), 'packages/octane/tests/zz-probe', 'probe-fixtures.tsx'), { compileOptions: { dev: !prod, hmr: false } });
-		for (const name of ['Deep', 'DeepOnly']) {
-			let lo = 0, hi = 60000, why = '';
-			while (hi - lo > 25) {
-				const mid = (lo + hi) >> 1;
-				try { ServerRT.renderToString(server[name], { n: mid }); lo = mid; } catch (e: any) { why = String(e.message).slice(0, 60); hi = mid; }
-			}
-			out(`DEPTH ${name} max=${lo} ${why}`);
-		}
-	}, 120_000);
 });
