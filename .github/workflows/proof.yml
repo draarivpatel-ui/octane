@@ -1,4 +1,4 @@
-name: zz-proof
+name: Proof js
 on:
   push:
     branches: ['proof/**']
